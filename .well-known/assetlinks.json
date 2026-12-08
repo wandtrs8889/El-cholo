@@ -1,0 +1,14 @@
+[
+  {
+    "relation": [
+      "delegate_permission/common.handle_all_urls"
+    ],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "io.github.wandtrs8889.twa",
+      "sha256_cert_fingerprints": [
+        "BE:DD:87:9D:2F:55:37:B8:2E:59:3E:61:FC:0C:10:54:85:A8:AA:9F:C5:59:06:F1:D8:51:96:B3:54:46:74:93"
+      ]
+    }
+  }
+]
