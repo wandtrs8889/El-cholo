@@ -1,10 +1,25 @@
-'use strict';
+import { initializeApp } from "https://www.gstatic.com/firebasejs/13.4.0/firebase-app.js";
+import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, signOut } from "https://www.gstatic.com/firebasejs/13.4.0/firebase-auth.js";
+import { getFirestore, doc, getDocFromServer, runTransaction, onSnapshot } from "https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js";
+const app=initializeApp({apiKey:"AIzaSyCcmDTcLdQQoeKCrBWD4ni6YokT1oTi8mA",authDomain:"cholo-chatarrera.firebaseapp.com",projectId:"cholo-chatarrera",storageBucket:"cholo-chatarrera.firebasestorage.app",messagingSenderId:"781051738373",appId:"1:781051738373:web:bee41d2f37a196238a1f6c"});
+const auth=getAuth(app), cloud=getFirestore(app), ref=doc(cloud,'negocios','el-cholo');
+const admin='yL70OgCrJoRo1HwDJcAecvSduCo1';
+let revision=0, ready=false, busy=false, unsubscribe=null;
+const status=t=>document.querySelector('#sync').textContent=t;
+async function cloudSave(){
+ if(!ready||busy||auth.currentUser?.uid!==admin)throw Error('Sesión no disponible');
+ busy=true; const next=structuredClone(db), expected=revision;
+ try{await runTransaction(cloud,async tx=>{const snap=await tx.get(ref);if(!snap.exists()||snap.data().revision!==expected)throw Error('Otro dispositivo modificó los datos. Vuelve a intentar.');tx.set(ref,{data:next,revision:expected+1});});revision=expected+1;status('Guardado en la nube');}
+ catch(e){try{const snap=await getDocFromServer(ref);if(snap.exists()){db=snap.data().data;revision=snap.data().revision;}}catch{ready=false;status('Sin conexión: vuelve a iniciar sesión');}throw e;}
+ finally{busy=false;}
+}
+
 const $=s=>document.querySelector(s), esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 let db;try{db=JSON.parse(localStorage.getItem('elcholo-v1'))||null}catch{} db=db||{materials:[],people:[],moves:[],expenses:[],payments:[],rate:1};
-const save=()=>localStorage.setItem('elcholo-v1',JSON.stringify(db)), id=()=>crypto.randomUUID?.()||Date.now()+'-'+Math.random(), money=n=>new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'}).format(n), date=()=>new Date().toLocaleString('es'), sum=(a,f)=>a.reduce((s,x)=>s+f(x),0), stock=m=>sum(db.moves.filter(x=>x.material===m),x=>x.net*(x.type==='Compra'?1:-1)), balance=x=>Math.max(0,x.total-x.paid-sum(db.payments.filter(p=>p.move===x.id),p=>p.amount));
+const save=cloudSave, id=()=>crypto.randomUUID?.()||Date.now()+'-'+Math.random(), money=n=>new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'}).format(n), date=()=>new Date().toLocaleString('es'), sum=(a,f)=>a.reduce((s,x)=>s+f(x),0), stock=m=>sum(db.moves.filter(x=>x.material===m),x=>x.net*(x.type==='Compra'?1:-1)), balance=x=>Math.max(0,x.total-x.paid-sum(db.payments.filter(p=>p.move===x.id),p=>p.amount));
 const field=(name,label,type='text',extra='')=>`<label>${label}<input name="${name}" type="${type}" required ${extra}></label>`, select=(name,label,options)=>`<label>${label}<select name="${name}" required>${options.map(([v,t])=>`<option value="${esc(v)}">${esc(t)}</option>`).join('')}</select></label>`, num=(n,l,min=0)=>field(n,l,'number',`min="${min}" step="0.01"`), form=(body,button)=>`<form>${body}<button>${button}</button></form>`, list=(a,f)=>a.length?a.map(x=>`<article>${f(x)}</article>`).join(''):'<p>Sin registros.</p>';
 const personName=x=>x.personName||db.people.find(p=>p.id===x.person)?.name||'Sin identificar';
-const tabs=['Inicio','Compra','Venta','Materiales','Contactos','Gastos','Deudas','Historial','Ajustes'];let page='Inicio';$('#nav').innerHTML=tabs.map(t=>`<button data-tab="${t}">${t}</button>`).join('');$('#nav').onclick=e=>{if(e.target.dataset.tab){page=e.target.dataset.tab;render()}};
+const tabs=['Inicio','Compra','Venta','Materiales','Contactos','Gastos','Deudas','Historial','Ajustes'];let page='Inicio';$('#nav').innerHTML=tabs.map(t=>`<button data-tab="${t}">${t}</button>`).join('');$('#nav').onclick=e=>{if(ready&&!busy&&e.target.dataset.tab){page=e.target.dataset.tab;render()}};
 function render(){let html='', handler=null;const m=$('#main');if(page==='Inicio'){let buys=sum(db.moves.filter(x=>x.type==='Compra'),x=>x.total),sales=sum(db.moves.filter(x=>x.type==='Venta'),x=>x.total),expenses=sum(db.expenses,x=>x.amount);html=`<h2>Resumen</h2><div class="metrics">${[['Compras',money(buys)],['Ventas',money(sales)],['Gastos',money(expenses)],['Inventario (kg)',sum(db.materials,x=>stock(x.id)).toFixed(2)],['Por cobrar',money(sum(db.moves.filter(x=>x.type==='Venta'),balance))],['Por pagar',money(sum(db.moves.filter(x=>x.type==='Compra'),balance))]].map(([k,v])=>`<article><small>${k}</small><strong>${v}</strong></article>`).join('')}</div><p>Flujo neto registrado: ${money(sum(db.moves,x=>(x.type==='Venta'?1:-1)*(x.total-balance(x)))-expenses)}. No equivale a utilidad contable.</p>`}
 if(page==='Materiales'){html='<h2>Materiales</h2>'+form(field('name','Nombre')+num('price','Precio de referencia USD/kg'),'Agregar')+list(db.materials,x=>`<b>${esc(x.name)}</b><p>${money(x.price)}/kg · ${stock(x.id).toFixed(2)} kg</p>`);handler=d=>{db.materials.push({id:id(),name:d.name,price:+d.price})}}
 if(page==='Contactos'){html='<h2>Clientes y proveedores</h2>'+form(field('name','Nombre')+select('type','Tipo',[['Cliente','Cliente'],['Proveedor','Proveedor'],['Ambos','Ambos']])+field('phone','Teléfono','tel').replace(' required',''),'Guardar')+list(db.people,x=>`<b>${esc(x.name)}</b><p>${esc(x.type)} · ${esc(x.phone)}</p>`);handler=d=>db.people.push({...d,id:id()})}
@@ -13,9 +28,9 @@ if(page==='Gastos'){html='<h2>Gastos</h2>'+form(field('name','Concepto')+num('am
 if(page==='Deudas'){let a=db.moves.filter(x=>balance(x)>0.000001);html='<h2>Deudas y abonos</h2>'+list(a,x=>`<b>${x.type==='Compra'?'Por pagar':'Por cobrar'} · ${esc(personName(x))}</b><p>${money(balance(x))}</p>`);if(a.length){html+=form(select('move','Operación',a.map(x=>[x.id,`${x.type} ${personName(x)} ${money(balance(x))}`]))+num('amount','Abono USD',0.01),'Registrar abono');handler=d=>{if(+d.amount>balance(db.moves.find(x=>x.id===d.move)))throw Error('El abono supera la deuda');db.payments.push({move:d.move,amount:+d.amount,date:date()})}}}
 if(page==='Historial'){html='<h2>Operaciones y comprobantes</h2>'+list([...db.moves].reverse(),x=>`<b>${esc(x.type)} · ${esc(x.date)}</b><p>${esc(personName(x))} · ${esc(db.materials.find(p=>p.id===x.material)?.name)}</p><p>Bruto ${x.gross} kg · Tara ${x.tare} kg · Neto ${x.net.toFixed(2)} kg</p><p>Total ${money(x.total)} · Pendiente ${money(balance(x))}</p><button data-receipt="${x.id}">Comprobante</button>`)}
 if(page==='Ajustes'){html='<h2>Ajustes</h2><p>Tipo de cambio actual: '+db.rate+' VES/USD</p>'+form(num('rate','Bolívares por dólar',0.01),'Actualizar tasa')+'<section><button id="export">Descargar respaldo JSON</button><p>Restaurar respaldo (reemplaza datos actuales):</p><input id="import" type="file" accept=".json,application/json"></section>';handler=d=>db.rate=+d.rate}
-m.innerHTML=html;let f=m.querySelector('form');if(f&&handler){f.onsubmit=e=>{e.preventDefault();try{handler(Object.fromEntries(new FormData(f)));save();if(['Compra','Venta'].includes(page)){showReceipt(db.moves.at(-1));}else render()}catch(err){alert(err.message)}};if($('#calc')){const update=()=>{let partial=f.elements.paymentMode.value==='partial';$('#partialPayment').hidden=!partial;f.elements.paid.disabled=!partial;f.elements.paid.required=partial;let d=Object.fromEntries(new FormData(f));$('#calc').textContent=`Neto: ${(+d.gross-+d.tare).toFixed(2)} kg · Total: ${((+d.gross-+d.tare)*+d.price).toFixed(2)} ${d.currency}`};f.oninput=update;update()}}
+m.innerHTML=html;let f=m.querySelector('form');if(f&&handler){f.onsubmit=async e=>{e.preventDefault();if(busy||!ready)return;const previous=structuredClone(db);try{handler(Object.fromEntries(new FormData(f)));await save();if(['Compra','Venta'].includes(page)){showReceipt(db.moves.at(-1));}else render()}catch(err){if(!ready)db=previous;alert(err.message);render()}};if($('#calc')){const update=()=>{let partial=f.elements.paymentMode.value==='partial';$('#partialPayment').hidden=!partial;f.elements.paid.disabled=!partial;f.elements.paid.required=partial;let d=Object.fromEntries(new FormData(f));$('#calc').textContent=`Neto: ${(+d.gross-+d.tare).toFixed(2)} kg · Total: ${((+d.gross-+d.tare)*+d.price).toFixed(2)} ${d.currency}`};f.oninput=update;update()}}
 if($('#export'))$('#export').onclick=()=>{let u=URL.createObjectURL(new Blob([JSON.stringify(db,null,2)],{type:'application/json'})),a=document.createElement('a');a.href=u;a.download='el-cholo-respaldo.json';a.click();setTimeout(()=>URL.revokeObjectURL(u),1000)};
-if($('#import'))$('#import').onchange=async e=>{try{let d=JSON.parse(await e.target.files[0].text());if(!['materials','people','moves','expenses','payments'].every(k=>Array.isArray(d[k]))||!Number.isFinite(d.rate)||d.rate<=0)throw Error();if(confirm('¿Reemplazar todos los datos?')){db=d;save();render()}}catch{alert('Respaldo inválido')}};
+if($('#import'))$('#import').onchange=async e=>{try{let d=JSON.parse(await e.target.files[0].text());if(!['materials','people','moves','expenses','payments'].every(k=>Array.isArray(d[k]))||!Number.isFinite(d.rate)||d.rate<=0)throw Error();if(confirm('¿Reemplazar todos los datos?')){if(busy||!ready)return;db=d;await save();render()}}catch{alert('Respaldo inválido')}};
 m.querySelectorAll('[data-receipt]').forEach(b=>b.onclick=()=>showReceipt(db.moves.find(x=>x.id===b.dataset.receipt)))}
 function showReceipt(x){
  const material=x.materialName||db.materials.find(m=>m.id===x.material)?.name||'Material';
@@ -31,7 +46,23 @@ function showReceipt(x){
  $('#print').onclick=()=>window.print();$('#back').onclick=()=>{page='Historial';render()};
 }
 
-render();if('serviceWorker'in navigator&&location.protocol==='https:')navigator.serviceWorker.register('sw.js').catch(console.warn);
+const login=$('#login'), shell=$('#workspace');
+login.onsubmit=async e=>{e.preventDefault();const b=login.querySelector('button');b.disabled=true;try{await signInWithEmailAndPassword(auth,login.email.value,login.password.value);login.reset();}catch{status('No se pudo iniciar sesión. Revisa tus datos y conexión.');}finally{b.disabled=false;}};
+$('#logout').onclick=async()=>{if(!busy)await signOut(auth);};
+onAuthStateChanged(auth,async user=>{
+ ready=false;unsubscribe?.();shell.hidden=true;login.hidden=false;
+ if(!user){status('Inicia sesión');return;}
+ if(user.uid!==admin){await signOut(auth);status('Cuenta no autorizada');return;}
+ login.hidden=true;status('Conectando con Firebase…');
+ try{
+ const legacy=db;
+ await runTransaction(cloud,async tx=>{const snap=await tx.get(ref);if(!snap.exists())tx.set(ref,{data:legacy,revision:0});});
+ const snap=await getDocFromServer(ref);if(auth.currentUser?.uid!==admin)return;
+ db=snap.data().data;revision=snap.data().revision;ready=true;shell.hidden=false;status('Conectado a la nube');page='Inicio';render();
+ unsubscribe=onSnapshot(ref,s=>{if(!ready||busy||!s.exists()||s.metadata.hasPendingWrites)return;const v=s.data();if(v.revision!==revision){db=v.data;revision=v.revision;render();}status(s.metadata.fromCache?'Sin conexión: no se guardarán cambios':'Conectado a la nube');},()=>status('Error de sincronización'));
+ }catch(e){status('No se pudo conectar. Revisa internet y reglas de Firebase.');login.hidden=false;await signOut(auth);}
+});
+if('serviceWorker' in navigator&&location.protocol==='https:')navigator.serviceWorker.register('sw.js').catch(console.warn);
 
 function receiptPDF(lines,ref){
  const encode=t=>Array.from(String(t),c=>{const n=c.charCodeAt(0);return (n<=255?n:c==='—'?151:c==='–'?150:63).toString(16).padStart(2,'0')}).join('');
