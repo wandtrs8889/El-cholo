@@ -1,3 +1,5 @@
-const CACHE='el-cholo-v2';
-self.addEventListener('install',e=>e.waitUntil(self.skipWaiting()));
-self.addEventListener('activate',e=>e.waitUntil((async()=>{for(const k of await caches.keys())if(k.startsWith('el-cholo-')&&k!==CACHE)await caches.delete(k);await self.clients.claim()})()));
+const CACHE='el-cholo-v15';
+const sdk='https://www.gstatic.com/firebasejs/13.4.0/';
+self.addEventListener('install',e=>e.waitUntil((async()=>{const c=await caches.open(CACHE);await c.addAll(['./','index.html','app.js?v=15','styles.css','manifest.json',sdk+'firebase-app.js',sdk+'firebase-auth.js',sdk+'firebase-firestore.js']);await self.skipWaiting()})()));
+self.addEventListener('activate',e=>e.waitUntil((async()=>{await self.clients.claim()})()));
+self.addEventListener('fetch',e=>{const u=new URL(e.request.url);if(e.request.method!=='GET')return;if(e.request.mode==='navigate'&&u.origin===location.origin){e.respondWith(fetch(e.request).catch(()=>caches.open(CACHE).then(c=>c.match('index.html'))));return;}if((u.origin===location.origin&&/\.(js|css|json|png|svg|ico)$/.test(u.pathname))||u.href.startsWith(sdk)){e.respondWith((async()=>{const c=await caches.open(CACHE);const hit=await c.match(e.request);if(hit)return hit;const r=await fetch(e.request);if(r.ok)await c.put(e.request,r.clone());return r})());}});
